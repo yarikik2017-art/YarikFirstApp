@@ -38,7 +38,7 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
   final TextEditingController _controller = TextEditingController();
   static const String _storageKey = 'yarik_checklist_v1';
 
-  List> _checklist = [
+  var _checklist = [
     {'title': 'Проверить фонарик', 'done': false},
     {'title': 'Собрать IPA без ошибок', 'done': true},
   ];
