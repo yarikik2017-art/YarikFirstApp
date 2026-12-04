@@ -1,14 +1,13 @@
 name: Build Unsigned IPA
 
 on:
-  workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build-ios:
     runs-on: macos-latest
-
     steps:
       - name: Скачиваем код Ярика
         uses: actions/checkout@v4
@@ -18,9 +17,10 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Генерируем iOS-проект и собираем без подписи
+      - name: Генерируем iOS-проект и собираем Runner.app без подписи
         run: |
           flutter create --platforms=ios --org ru.yarik.firstapp .
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Нужно для работы фонарика и маяка SOS'" ios/Runner/Info.plist || true
           flutter pub get
           flutter build ios --release --no-codesign
 
