@@ -58,7 +58,10 @@ class _ChecklistScreenState extends State<ChecklistScreen> {
       final decoded = jsonDecode(savedList) as List;
       setState(() {
         _checklist = decoded
-            .map((item) => Map<String, dynamic>.from(item as Map))
+            .map((item) => {
+                  'title': item['title'] as String,
+                  'done': item['done'] as bool,
+                })
             .toList();
       });
     }
