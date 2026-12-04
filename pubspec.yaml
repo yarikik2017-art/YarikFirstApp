@@ -1,7 +1,7 @@
 name: yarik_first_app
-description: Карманный Выживальщик для iPhone
+description: Выживальщик Ярика 2.0 PRO для iPhone
 publish_to: 'none'
-version: 1.1.0+2
+version: 2.0.0+3
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
