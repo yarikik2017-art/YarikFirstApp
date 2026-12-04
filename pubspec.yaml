@@ -1,7 +1,7 @@
 name: yarik_first_app
-description: Первое приложение Ярика для iPhone
+description: Карманный Выживальщик для iPhone
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -9,6 +9,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  torch_light: ^1.1.0
+  battery_plus: ^6.2.1
+  shared_preferences: ^2.3.3
 
 flutter:
   uses-material-design: true
