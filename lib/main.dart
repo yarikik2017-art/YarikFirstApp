@@ -1,537 +1,416 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:torch_light/torch_light.dart';
 
 void main() {
-  runApp(const YarikSurvivalApp());
+  runApp(const FlipperSimApp());
 }
 
-class YarikSurvivalApp extends StatelessWidget {
-  const YarikSurvivalApp({super.key});
+class FlipperSimApp extends StatelessWidget {
+  const FlipperSimApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Yarik Survival Pro',
+      title: 'PalkaFlipper Zero',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF141414),
         colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.orange,
+          seedColor: const Color(0xFFFF8200),
           brightness: Brightness.dark,
         ),
         useMaterial3: true,
       ),
-      home: const MainNavigationScreen(),
-    );
-  }
-}
-
-class MainNavigationScreen extends StatefulWidget {
-  const MainNavigationScreen({super.key});
-
-  @override
-  State<MainNavigationScreen> createState() => _MainNavigationScreenState();
-}
-
-class _MainNavigationScreenState extends State<MainNavigationScreen> {
-  int _currentIndex = 0;
-
-  final _screens = const [
-    LightAndSignalsTab(),
-    BatteryAndPowerTab(),
-    NotesAndChecklistTab(),
-    SurvivalToolsTab(),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: IndexedStack(
-        index: _currentIndex,
-        children: _screens,
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (index) {
-          HapticFeedback.selectionClick();
-          setState(() {
-            _currentIndex = index;
-          });
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.flashlight_on_outlined),
-            selectedIcon: Icon(Icons.flashlight_on),
-            label: 'Свет / SOS',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.battery_charging_full_outlined),
-            selectedIcon: Icon(Icons.battery_charging_full),
-            label: 'Заряд',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.edit_note_outlined),
-            selectedIcon: Icon(Icons.edit_note),
-            label: 'Заметки',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.explore_outlined),
-            selectedIcon: Icon(Icons.explore),
-            label: 'Инструменты',
-          ),
-        ],
-      ),
+      home: const FlipperDeviceShell(),
     );
   }
 }
 
 // ==========================================
-// 1. ВКЛАДКА: ФОНАРИК, SOS, КРАСНЫЙ/ЗЕЛЁНЫЙ
+// КОРПУС И ЭКРАН FLIPPER ZERO
 // ==========================================
-class LightAndSignalsTab extends StatefulWidget {
-  const LightAndSignalsTab({super.key});
+class FlipperDeviceShell extends StatefulWidget {
+  const FlipperDeviceShell({super.key});
 
   @override
-  State<LightAndSignalsTab> createState() => _LightAndSignalsTabState();
+  State<FlipperDeviceShell> createState() => _FlipperDeviceShellState();
 }
 
-class _LightAndSignalsTabState extends State<LightAndSignalsTab> {
-  bool _isTorchOn = false;
-  bool _isSosActive = false;
-  bool _isStrobeActive = false;
-  Timer? _signalTimer;
-  int _sosStep = 0;
+class _FlipperDeviceShellState extends State<FlipperDeviceShell> {
+  int _selectedMenu = 0;
+  String? _activeApp; // null = главное меню
 
-  final _sosPattern = [
-    true, false, true, false, true, false,
-    true, true, true, false, true, true, true, false, true, true, true, false,
-    true, false, true, false, true, false,
-    false, false, false, false,
+  final _menuItems = [
+    {'id': 'badusb', 'title': 'BadUSB', 'sub': 'DuckyScript & Симулятор ПК', 'icon': Icons.usb},
+    {'id': 'subghz', 'title': 'Sub-GHz', 'sub': 'Анализатор частот 433/868', 'icon': Icons.waves},
+    {'id': 'nfc', 'title': 'NFC / RFID', 'sub': 'Дампы карт и ключей', 'icon': Icons.contactless},
+    {'id': 'ir', 'title': 'Infrared', 'sub': 'Универсальный ИК-пульт', 'icon': Icons.settings_remote},
+    {'id': 'gpio', 'title': 'GPIO / Свет', 'sub': 'Генератор сигналов и вспышка', 'icon': Icons.memory},
   ];
 
-  Future<void> _setHardwareTorch(bool enable) async {
-    try {
-      if (enable) {
-        await TorchLight.enableTorch();
-      } else {
-        await TorchLight.disableTorch();
-      }
-    } catch (_) {}
+  void _moveUp() {
+    if (_activeApp != null) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectedMenu = (_selectedMenu - 1 + _menuItems.length) % _menuItems.length;
+    });
   }
 
-  void _stopAllSignals() {
-    _signalTimer?.cancel();
-    _signalTimer = null;
-    _isSosActive = false;
-    _isStrobeActive = false;
+  void _moveDown() {
+    if (_activeApp != null) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectedMenu = (_selectedMenu + 1) % _menuItems.length;
+    });
   }
 
-  Future<void> _toggleTorch() async {
+  void _pressOk() {
+    if (_activeApp != null) return;
     HapticFeedback.mediumImpact();
-    _stopAllSignals();
-    final nextState = !_isTorchOn;
-    await _setHardwareTorch(nextState);
     setState(() {
-      _isTorchOn = nextState;
+      _activeApp = _menuItems[_selectedMenu]['id'] as String;
     });
   }
 
-  void _toggleSos() {
-    HapticFeedback.heavyImpact();
-    if (_isSosActive) {
-      _stopAllSignals();
-      _setHardwareTorch(false);
+  void _pressBack() {
+    HapticFeedback.lightImpact();
+    if (_activeApp != null) {
       setState(() {
-        _isTorchOn = false;
+        _activeApp = null;
       });
-      return;
     }
-
-    _stopAllSignals();
-    _sosStep = 0;
-    setState(() {
-      _isSosActive = true;
-    });
-
-    _signalTimer = Timer.periodic(const Duration(milliseconds: 250), (timer) async {
-      final shouldBeOn = _sosPattern[_sosStep];
-      await _setHardwareTorch(shouldBeOn);
-      if (mounted) {
-        setState(() {
-          _isTorchOn = shouldBeOn;
-        });
-      }
-      _sosStep = (_sosStep + 1) % _sosPattern.length;
-    });
-  }
-
-  void _toggleStrobe() {
-    HapticFeedback.mediumImpact();
-    if (_isStrobeActive) {
-      _stopAllSignals();
-      _setHardwareTorch(false);
-      setState(() {
-        _isTorchOn = false;
-      });
-      return;
-    }
-
-    _stopAllSignals();
-    setState(() {
-      _isStrobeActive = true;
-    });
-
-    _signalTimer = Timer.periodic(const Duration(milliseconds: 120), (timer) async {
-      final next = !_isTorchOn;
-      await _setHardwareTorch(next);
-      if (mounted) {
-        setState(() {
-          _isTorchOn = next;
-        });
-      }
-    });
-  }
-
-  void _openFullScreenColor(Color color, String title) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => FullScreenColorLight(color: color, title: title),
-      ),
-    );
-  }
-
-  @override
-  void dispose() {
-    _stopAllSignals();
-    _setHardwareTorch(false);
-    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Свет и Маяки')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
+      backgroundColor: const Color(0xFF1A1A1A),
+      body: SafeArea(
+        child: Column(
+          children: [
+            // Верхняя оранжевая рамка корпуса Flipper
+            Container(
+              margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFF8200),
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFFFF8200).withOpacity(0.25),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
               child: Column(
                 children: [
-                  Icon(
-                    _isTorchOn ? Icons.flashlight_on : Icons.flashlight_off,
-                    size: 72,
-                    color: _isTorchOn ? Colors.amber : Colors.grey,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _isSosActive
-                        ? 'РЕЖИМ SOS АКТИВЕН (••• --- •••)'
-                        : _isStrobeActive
-                            ? 'СТРОБОСКОП АКТИВЕН'
-                            : _isTorchOn
-                                ? 'Фонарик включён'
-                                : 'Фонарик выключен',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
+                  // Статус-бар внутри экрана Flipper
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFFF9800),
+                      borderRadius: BorderRadius.vertical(top: Radius.circular(10)),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.pets, size: 16, color: Colors.black),
+                            SizedBox(width: 6),
+                            Text(
+                              'PALKA-FLIPPER v2.6',
+                              style: TextStyle(
+                                color: Colors.black,
+                                fontWeight: FontWeight.w900,
+                                fontFamily: 'monospace',
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            const Icon(Icons.sd_card, size: 15, color: Colors.black),
+                            const SizedBox(width: 4),
+                            const Icon(Icons.bluetooth, size: 15, color: Colors.black),
+                            const SizedBox(width: 4),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                              decoration: BoxDecoration(
+                                border: Border.all(color: Colors.black, width: 1.5),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: const Text(
+                                '100%',
+                                style: TextStyle(
+                                  color: Colors.black,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: 'monospace',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: _toggleTorch,
-                          icon: const Icon(Icons.power_settings_new),
-                          label: Text(_isTorchOn && !_isSosActive && !_isStrobeActive
-                              ? 'Выключить'
-                              : 'Включить'),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: FilledButton.tonalIcon(
-                          onPressed: _toggleSos,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: _isSosActive ? Colors.red : null,
-                            foregroundColor: _isSosActive ? Colors.white : null,
-                          ),
-                          icon: const Icon(Icons.sos),
-                          label: const Text('SOS'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
+                  // Основной LCD экран (оранжево-чёрный стиль)
+                  Container(
+                    height: 430,
                     width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: _toggleStrobe,
-                      icon: const Icon(Icons.flash_on),
-                      label: Text(_isStrobeActive
-                          ? 'Остановить стробоскоп'
-                          : 'Маяк-стробоскоп'),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFF8C00),
+                      border: Border.all(color: Colors.black, width: 3),
+                      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(10)),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(7)),
+                      child: _buildScreenContent(),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'Экранный тактический свет',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: _ColorScreenButton(
-                  color: Colors.red.shade900,
-                  label: 'Красный\n(Ночной)',
-                  onTap: () => _openFullScreenColor(
-                      const Color(0xFFFF0000), 'Красный ночной свет'),
+
+            // Аппаратная крестовина управления (D-Pad) внизу
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    // Кнопка Назад
+                    _HardwareButton(
+                      icon: Icons.undo,
+                      label: 'BACK',
+                      color: const Color(0xFFFF8200),
+                      onTap: _pressBack,
+                    ),
+                    // Крестовина Вверх / ОК / Вниз
+                    Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _DpadArrow(icon: Icons.keyboard_arrow_up, onTap: _moveUp),
+                        const SizedBox(height: 6),
+                        GestureDetector(
+                          onTap: _pressOk,
+                          child: Container(
+                            width: 62,
+                            height: 62,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFF8200),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white24, width: 2),
+                            ),
+                            alignment: Alignment.center,
+                            child: const Text(
+                              'OK',
+                              style: TextStyle(
+                                color: Colors.black,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 18,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        _DpadArrow(icon: Icons.keyboard_arrow_down, onTap: _moveDown),
+                      ],
+                    ),
+                    // Быстрый переход в меню
+                    _HardwareButton(
+                      icon: Icons.home,
+                      label: 'MENU',
+                      color: Colors.grey.shade800,
+                      iconColor: Colors.white,
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        setState(() {
+                          _activeApp = null;
+                        });
+                      },
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _ColorScreenButton(
-                  color: Colors.green.shade800,
-                  label: 'Зелёный\n(Карты)',
-                  onTap: () => _openFullScreenColor(
-                      const Color(0xFF00FF00), 'Зелёный свет для карт'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _ColorScreenButton(
-                  color: Colors.white,
-                  textColor: Colors.black,
-                  label: 'Белый\n(Максимум)',
-                  onTap: () =>
-                      _openFullScreenColor(Colors.white, 'Белый прожектор'),
-                ),
-              ),
-            ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScreenContent() {
+    if (_activeApp == 'badusb') return const BadUsbModule();
+    if (_activeApp == 'subghz') return const SubGhzModule();
+    if (_activeApp == 'nfc') return const NfcRfidModule();
+    if (_activeApp == 'ir') return const InfraredModule();
+    if (_activeApp == 'gpio') return const GpioTorchModule();
+
+    // Главное меню Flipper
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(8),
+          color: Colors.black.withOpacity(0.1),
+          child: const Text(
+            '🐬 Дельфин готов к работе! Выбери модуль:',
+            style: TextStyle(
+              color: Colors.black,
+              fontWeight: FontWeight.bold,
+              fontFamily: 'monospace',
+              fontSize: 12,
+            ),
           ),
-        ],
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.all(8),
+            itemCount: _menuItems.length,
+            itemBuilder: (context, index) {
+              final item = _menuItems[index];
+              final isSelected = index == _selectedMenu;
+              return GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _selectedMenu = index;
+                    _activeApp = item['id'] as String;
+                  });
+                },
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: isSelected ? Colors.black : Colors.transparent,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: Colors.black,
+                      width: isSelected ? 2 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        item['icon'] as IconData,
+                        color: isSelected ? const Color(0xFFFF8C00) : Colors.black,
+                        size: 26,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item['title'] as String,
+                              style: TextStyle(
+                                color: isSelected ? const Color(0xFFFF8C00) : Colors.black,
+                                fontWeight: FontWeight.w900,
+                                fontFamily: 'monospace',
+                                fontSize: 16,
+                              ),
+                            ),
+                            Text(
+                              item['sub'] as String,
+                              style: TextStyle(
+                                color: isSelected ? Colors.white70 : Colors.black87,
+                                fontFamily: 'monospace',
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right,
+                        color: isSelected ? const Color(0xFFFF8C00) : Colors.black,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DpadArrow extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+  const _DpadArrow({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 54,
+        height: 42,
+        decoration: BoxDecoration(
+          color: Colors.grey.shade800,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Icon(icon, color: Colors.white, size: 30),
       ),
     );
   }
 }
 
-class _ColorScreenButton extends StatelessWidget {
-  final Color color;
-  final Color textColor;
+class _HardwareButton extends StatelessWidget {
+  final IconData icon;
   final String label;
+  final Color color;
+  final Color iconColor;
   final VoidCallback onTap;
 
-  const _ColorScreenButton({
-    required this.color,
-    this.textColor = Colors.white,
+  const _HardwareButton({
+    required this.icon,
     required this.label,
+    required this.color,
+    this.iconColor = Colors.black,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return GestureDetector(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        height: 90,
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.white24),
-        ),
-        alignment: Alignment.center,
-        padding: const EdgeInsets.all(8),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: textColor,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class FullScreenColorLight extends StatelessWidget {
-  final Color color;
-  final String title;
-
-  const FullScreenColorLight({
-    super.key,
-    required this.color,
-    required this.title,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: color,
-      body: GestureDetector(
-        onTap: () => Navigator.of(context).pop(),
-        child: SafeArea(
-          child: Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.black54,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Text(
-                '$title\n(Нажми на экран, чтобы выйти)',
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ==========================================
-// 2. ВКЛАДКА: ЗАРЯД И ЭНЕРГОСБЕРЕЖЕНИЕ
-// ==========================================
-class BatteryAndPowerTab extends StatefulWidget {
-  const BatteryAndPowerTab({super.key});
-
-  @override
-  State<BatteryAndPowerTab> createState() => _BatteryAndPowerTabState();
-}
-
-class _BatteryAndPowerTabState extends State<BatteryAndPowerTab> {
-  double _batteryPercent = 65;
-  int _modeIndex = 1;
-
-  final _powerTips = [
-    {'title': 'Включить Авиарежим (поиск сети жрёт 40% заряда)', 'done': false},
-    {'title': 'Снизить яркость экрана до минимума', 'done': false},
-    {'title': 'Отключить Bluetooth, Wi-Fi и AirDrop', 'done': false},
-    {'title': 'Включить режим энергосбережения в iOS', 'done': false},
-    {'title': 'Держать телефон в тепле (на морозе АКБ садится в 3 раза быстрее)', 'done': false},
-    {'title': 'Закрыть фоновые приложения', 'done': false},
-  ];
-
-  String _calculateRemainingTime() {
-    final maxHours = _modeIndex == 0
-        ? 36.0
-        : _modeIndex == 1
-            ? 14.0
-            : 4.5;
-    final totalMinutes = ((_batteryPercent / 100.0) * maxHours * 60).round();
-    final hours = totalMinutes ~/ 60;
-    final minutes = totalMinutes % 60;
-    return '$hours ч $minutes мин';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color = _batteryPercent > 50
-        ? Colors.green
-        : _batteryPercent > 20
-            ? Colors.orange
-            : Colors.red;
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Контроль Заряда')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.battery_std, size: 44, color: color),
-                      const SizedBox(width: 8),
-                      Text(
-                        '${_batteryPercent.round()}%',
-                        style: TextStyle(
-                          fontSize: 40,
-                          fontWeight: FontWeight.bold,
-                          color: color,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Slider(
-                    value: _batteryPercent,
-                    min: 1,
-                    max: 100,
-                    divisions: 99,
-                    label: '${_batteryPercent.round()}%',
-                    onChanged: (val) {
-                      setState(() {
-                        _batteryPercent = val;
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  SegmentedButton(
-                    segments: const [
-                      ButtonSegment(value: 0, label: Text('Эконом')),
-                      ButtonSegment(value: 1, label: Text('Обычный')),
-                      ButtonSegment(value: 2, label: Text('Фонарь/GPS')),
-                    ],
-                    selected: {_modeIndex},
-                    onSelectionChanged: (newSet) {
-                      setState(() {
-                        _modeIndex = newSet.first;
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Прогноз работы: ~ ${_calculateRemainingTime()}',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
+          Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white24),
+            ),
+            child: Icon(icon, color: iconColor, size: 26),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              fontFamily: 'monospace',
+              color: Colors.white70,
             ),
           ),
-          const SizedBox(height: 16),
-          const Text(
-            'Чеклист спасения батареи',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          ...List.generate(_powerTips.length, (index) {
-            final tip = _powerTips[index];
-            final isDone = tip['done'] as bool;
-            return CheckboxListTile(
-              value: isDone,
-              title: Text(
-                tip['title'] as String,
-                style: TextStyle(
-                  decoration: isDone ? TextDecoration.lineThrough : null,
-                ),
-              ),
-              onChanged: (val) {
-                setState(() {
-                  _powerTips[index]['done'] = val ?? false;
-                });
-              },
-            );
-          }),
         ],
       ),
     );
@@ -539,479 +418,759 @@ class _BatteryAndPowerTabState extends State<BatteryAndPowerTab> {
 }
 
 // ==========================================
-// 3. ВКЛАДКА: ЗАМЕТКИ И ЧЕКЛИСТ ВЫЖИВАНИЯ
+// 1. МОДУЛЬ BADUSB (DUCKYSCRIPT + СИМУЛЯТОР ПК)
 // ==========================================
-class NotesAndChecklistTab extends StatefulWidget {
-  const NotesAndChecklistTab({super.key});
+class BadUsbModule extends StatefulWidget {
+  const BadUsbModule({super.key});
 
   @override
-  State<NotesAndChecklistTab> createState() => _NotesAndChecklistTabState();
+  State<BadUsbModule> createState() => _BadUsbModuleState();
 }
 
-class _NotesAndChecklistTabState extends State<NotesAndChecklistTab> {
-  final TextEditingController _noteTitleController = TextEditingController();
-  final TextEditingController _noteBodyController = TextEditingController();
-  final TextEditingController _taskController = TextEditingController();
+class _BadUsbModuleState extends State<BadUsbModule> {
+  final TextEditingController _scriptController = TextEditingController();
+  String _pcScreenLog = '> Ожидание подключения USB...\n';
+  bool _isRunning = false;
 
-  static const String _notesKey = 'yarik_survival_notes_v1';
-  static const String _tasksKey = 'yarik_survival_tasks_v1';
-
-  var _notes = [
+  final _presets = [
     {
-      'title': 'Координаты базы',
-      'body': 'Запас воды и спичек спрятан под навесом у старого дуба.',
+      'name': 'Блокнот Приветствие',
+      'code': 'DELAY 500\nGUI r\nDELAY 300\nSTRING notepad\nENTER\nDELAY 500\nSTRING Privet ot Yarik Flipper!\nENTER\nSTRING Sistema proverena.',
     },
-  ];
-
-  var _tasks = [
-    {'title': 'Нож / Мультитул', 'done': true},
-    {'title': 'Огниво или зажигалка', 'done': true},
-    {'title': 'Фляга с водой (1.5 л)', 'done': false},
-    {'title': 'Аптечка и бинты', 'done': false},
-    {'title': 'Пауэрбанк и кабель Lightning/USB-C', 'done': false},
+    {
+      'name': 'Матрица в CMD',
+      'code': 'GUI r\nDELAY 300\nSTRING cmd\nENTER\nDELAY 400\nSTRING color 0a && dir /s\nENTER',
+    },
+    {
+      'name': 'Фейк-обновление',
+      'code': 'GUI r\nDELAY 300\nSTRING msedge --kiosk https://fakeupdate.net/win10ue/\nENTER',
+    },
   ];
 
   @override
   void initState() {
     super.initState();
-    _loadData();
+    _scriptController.text = _presets[0]['code'] as String;
   }
 
-  Future<void> _loadData() async {
-    final prefs = await SharedPreferences.getInstance();
-    final savedNotes = prefs.getString(_notesKey);
-    final savedTasks = prefs.getString(_tasksKey);
-
+  Future<void> _executeDuckyScript() async {
+    if (_isRunning) return;
+    HapticFeedback.heavyImpact();
     setState(() {
-      if (savedNotes != null) {
-        final decoded = jsonDecode(savedNotes) as List;
-        _notes = decoded
-            .map((e) => {
-                  'title': e['title'] as String,
-                  'body': e['body'] as String,
-                })
-            .toList();
-      }
-      if (savedTasks != null) {
-        final decoded = jsonDecode(savedTasks) as List;
-        _tasks = decoded
-            .map((e) => {
-                  'title': e['title'] as String,
-                  'done': e['done'] as bool,
-                })
-            .toList();
-      }
+      _isRunning = true;
+      _pcScreenLog = '[USB HID] Устройство опознано как клавиатура!\n';
     });
-  }
 
-  Future<void> _saveData() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_notesKey, jsonEncode(_notes));
-    await prefs.setString(_tasksKey, jsonEncode(_tasks));
-  }
+    final lines = _scriptController.text.split('\n');
+    for (final rawLine in lines) {
+      if (!mounted) return;
+      final line = rawLine.trim();
+      if (line.isEmpty || line.startsWith('REM')) continue;
 
-  void _showAddNoteDialog() {
-    _noteTitleController.clear();
-    _noteBodyController.clear();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Новая заметка'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _noteTitleController,
-              decoration: const InputDecoration(
-                labelText: 'Заголовок',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _noteBodyController,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Текст заметки...',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final title = _noteTitleController.text.trim();
-              final body = _noteBodyController.text.trim();
-              if (title.isNotEmpty || body.isNotEmpty) {
-                setState(() {
-                  _notes.insert(0, {
-                    'title': title.isEmpty ? 'Без названия' : title,
-                    'body': body,
-                  });
-                });
-                _saveData();
-              }
-              Navigator.pop(ctx);
-            },
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
-    );
-  }
+      if (line.startsWith('DELAY ')) {
+        final ms = int.tryParse(line.substring(6).trim()) ?? 300;
+        setState(() {
+          _pcScreenLog += '[ПАУЗА ${ms}мс]\n';
+        });
+        await Future.delayed(Duration(milliseconds: ms.clamp(100, 1500)));
+      } else if (line.startsWith('STRING ')) {
+        final text = line.substring(7);
+        setState(() {
+          _pcScreenLog += '⌨️ Печать: ';
+        });
+        for (int i = 0; i < text.length; i++) {
+          if (!mounted) return;
+          await Future.delayed(const Duration(milliseconds: 35));
+          setState(() {
+            _pcScreenLog += text[i];
+          });
+        }
+        setState(() {
+          _pcScreenLog += '\n';
+        });
+      } else if (line == 'ENTER') {
+        HapticFeedback.lightImpact();
+        setState(() {
+          _pcScreenLog += '[НАЖАТ ENTER]\n';
+        });
+        await Future.delayed(const Duration(milliseconds: 200));
+      } else if (line.startsWith('GUI ')) {
+        final key = line.substring(4);
+        HapticFeedback.mediumImpact();
+        setState(() {
+          _pcScreenLog += '[WIN + ${key.toUpperCase()}] Открыто окно Выполнить\n';
+        });
+        await Future.delayed(const Duration(milliseconds: 250));
+      }
+    }
 
-  void _addTask() {
-    final text = _taskController.text.trim();
-    if (text.isEmpty) return;
-    setState(() {
-      _tasks.add({'title': text, 'done': false});
-      _taskController.clear();
-    });
-    _saveData();
+    if (mounted) {
+      setState(() {
+        _pcScreenLog += '✅ Пейлоад успешно выполнен!';
+        _isRunning = false;
+      });
+    }
   }
 
   @override
   void dispose() {
-    _noteTitleController.dispose();
-    _noteBodyController.dispose();
-    _taskController.dispose();
+    _scriptController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Заметки и Снаряжение'),
-          bottom: const TabBar(
-            tabs: [
-              Tab(icon: Icon(Icons.note), text: 'Заметки'),
-              Tab(icon: Icon(Icons.checklist), text: 'Рюкзак'),
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          color: Colors.black,
+          child: const Text(
+            'BAD-USB // DUCKYSCRIPT ENGINE',
+            style: TextStyle(
+              color: Color(0xFFFF8C00),
+              fontWeight: FontWeight.bold,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ),
+        // Пресеты скриптов
+        SizedBox(
+          height: 38,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            children: _presets.map((p) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ActionChip(
+                  backgroundColor: Colors.black,
+                  label: Text(
+                    p['name'] as String,
+                    style: const TextStyle(color: Color(0xFFFF8C00), fontSize: 11),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _scriptController.text = p['code'] as String;
+                    });
+                  },
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        // Редактор кода
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: TextField(
+            controller: _scriptController,
+            maxLines: 4,
+            style: const TextStyle(
+              color: Colors.black,
+              fontFamily: 'monospace',
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: Colors.white.withOpacity(0.85),
+              border: const OutlineInputBorder(),
+              contentPadding: const EdgeInsets.all(8),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.black,
+                foregroundColor: const Color(0xFFFF8C00),
+              ),
+              onPressed: _isRunning ? null : _executeDuckyScript,
+              icon: const Icon(Icons.play_arrow),
+              label: Text(_isRunning ? 'ВЫПОЛНЕНИЕ...' : 'ЗАПУСТИТЬ PAYLOAD'),
+            ),
+          ),
+        ),
+        // Виртуальный монитор целевого ПК
+        Expanded(
+          child: Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0A0F0A),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.black, width: 2),
+            ),
+            child: SingleChildScrollView(
+              child: Text(
+                _pcScreenLog,
+                style: const TextStyle(
+                  color: Colors.greenAccent,
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ==========================================
+// 2. МОДУЛЬ SUB-GHZ (АНАЛИЗАТОР И ГЕНЕРАТОР)
+// ==========================================
+class SubGhzModule extends StatefulWidget {
+  const SubGhzModule({super.key});
+
+  @override
+  State<SubGhzModule> createState() => _SubGhzModuleState();
+}
+
+class _SubGhzModuleState extends State<SubGhzModule> {
+  String _selectedFreq = '433.92 МГц';
+  bool _isScanning = true;
+  bool _isTransmitting = false;
+  Timer? _waveTimer;
+  var _bars = [0.2, 0.5, 0.3, 0.8, 0.4, 0.6, 0.2, 0.9, 0.5, 0.3, 0.7, 0.4];
+  final _random = Random();
+
+  final _frequencies = ['315.00 МГц', '433.92 МГц', '868.35 МГц'];
+
+  @override
+  void initState() {
+    super.initState();
+    _startWave();
+  }
+
+  void _startWave() {
+    _waveTimer = Timer.periodic(const Duration(milliseconds: 140), (_) {
+      if (!mounted) return;
+      if (_isScanning || _isTransmitting) {
+        setState(() {
+          _bars = List.generate(
+            14,
+            (_) => _isTransmitting
+                ? 0.6 + _random.nextDouble() * 0.4
+                : 0.1 + _random.nextDouble() * 0.65,
+          );
+        });
+      }
+    });
+  }
+
+  Future<void> _sendSignalPacket() async {
+    HapticFeedback.heavyImpact();
+    setState(() {
+      _isTransmitting = true;
+    });
+    await Future.delayed(const Duration(seconds: 2));
+    if (mounted) {
+      setState(() {
+        _isTransmitting = false;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _waveTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          color: Colors.black,
+          child: Text(
+            'SUB-GHZ // $_selectedFreq',
+            style: const TextStyle(
+              color: Color(0xFFFF8C00),
+              fontWeight: FontWeight.bold,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: _frequencies.map((freq) {
+              final active = _selectedFreq == freq;
+              return ChoiceChip(
+                selectedColor: Colors.black,
+                label: Text(
+                  freq,
+                  style: TextStyle(
+                    color: active ? const Color(0xFFFF8C00) : Colors.black,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 11,
+                  ),
+                ),
+                selected: active,
+                onSelected: (_) {
+                  setState(() {
+                    _selectedFreq = freq;
+                  });
+                },
+              );
+            }).toList(),
+          ),
+        ),
+        // Осциллограф спектра
+        Container(
+          height: 140,
+          margin: const EdgeInsets.symmetric(horizontal: 10),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: Colors.black,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: _bars.map((val) {
+              return Container(
+                width: 14,
+                height: 110 * val,
+                decoration: BoxDecoration(
+                  color: _isTransmitting ? Colors.redAccent : const Color(0xFFFF8C00),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          _isTransmitting
+              ? '>>> ПЕРЕДАЧА ПАКЕТА KEE-LOQ <<<'
+              : _isScanning
+                  ? 'Прослушивание эфира... RSSI: -74 dBm'
+                  : 'Сканер на паузе',
+          style: const TextStyle(
+            color: Colors.black,
+            fontWeight: FontWeight.bold,
+            fontFamily: 'monospace',
+          ),
+        ),
+        const Spacer(),
+        Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.black,
+                    side: const BorderSide(color: Colors.black, width: 2),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _isScanning = !_isScanning;
+                    });
+                  },
+                  icon: Icon(_isScanning ? Icons.pause : Icons.radar),
+                  label: Text(_isScanning ? 'Пауза' : 'Скан'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.black,
+                    foregroundColor: const Color(0xFFFF8C00),
+                  ),
+                  onPressed: _isTransmitting ? null : _sendSignalPacket,
+                  icon: const Icon(Icons.cell_tower),
+                  label: const Text('ОТПРАВИТЬ'),
+                ),
+              ),
             ],
           ),
         ),
-        body: TabBarView(
-          children: [
-            Scaffold(
-              floatingActionButton: FloatingActionButton.extended(
-                onPressed: _showAddNoteDialog,
-                icon: const Icon(Icons.add),
-                label: const Text('Заметка'),
-              ),
-              body: _notes.isEmpty
-                  ? const Center(child: Text('Заметок пока нет'))
-                  : ListView.builder(
-                      padding: const EdgeInsets.all(12),
-                      itemCount: _notes.length,
-                      itemBuilder: (context, index) {
-                        final note = _notes[index];
-                        return Card(
-                          child: ListTile(
-                            title: Text(
-                              note['title'] as String,
-                              style: const TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                            subtitle: Text(note['body'] as String),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete_outline),
-                              onPressed: () {
-                                setState(() {
-                                  _notes.removeAt(index);
-                                });
-                                _saveData();
-                              },
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-            ),
-            Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _taskController,
-                          decoration: const InputDecoration(
-                            hintText: 'Добавить предмет в рюкзак...',
-                            border: OutlineInputBorder(),
-                          ),
-                          onSubmitted: (_) => _addTask(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: _addTask,
-                        child: const Icon(Icons.add),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: _tasks.length,
-                    itemBuilder: (context, index) {
-                      final task = _tasks[index];
-                      final isDone = task['done'] as bool;
-                      return ListTile(
-                        leading: Checkbox(
-                          value: isDone,
-                          onChanged: (val) {
-                            setState(() {
-                              _tasks[index]['done'] = val ?? false;
-                            });
-                            _saveData();
-                          },
-                        ),
-                        title: Text(
-                          task['title'] as String,
-                          style: TextStyle(
-                            decoration:
-                                isDone ? TextDecoration.lineThrough : null,
-                          ),
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () {
-                            setState(() {
-                              _tasks.removeAt(index);
-                            });
-                            _saveData();
-                          },
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+      ],
     );
   }
 }
 
 // ==========================================
-// 4. ВКЛАДКА: ИНСТРУМЕНТЫ И СПРАВОЧНИК
+// 3. МОДУЛЬ NFC / RFID (ЭМУЛЯТОР КАРТ)
 // ==========================================
-class SurvivalToolsTab extends StatefulWidget {
-  const SurvivalToolsTab({super.key});
+class NfcRfidModule extends StatefulWidget {
+  const NfcRfidModule({super.key});
 
   @override
-  State<SurvivalToolsTab> createState() => _SurvivalToolsTabState();
+  State<NfcRfidModule> createState() => _NfcRfidModuleState();
 }
 
-class _SurvivalToolsTabState extends State<SurvivalToolsTab> {
-  final TextEditingController _morseInputController = TextEditingController();
-  String _morseOutput = '';
-  int _timerSeconds = 0;
-  Timer? _stopwatchTimer;
-  bool _isTimerRunning = false;
+class _NfcRfidModuleState extends State<NfcRfidModule> {
+  static const String _cardsKey = 'palka_flipper_cards_v1';
+  String? _emulatingUid;
 
-  final _morseAlphabet = {
-    'А': '•-', 'Б': '-•••', 'В': '•--', 'Г': '--•', 'Д': '-••',
-    'Е': '•', 'Ж': '•••-', 'З': '--••', 'И': '••', 'К': '-•-',
-    'Л': '•-••', 'М': '--', 'Н': '-•', 'О': '---', 'П': '•--•',
-    'Р': '•-•', 'С': '•••', 'Т': '-', 'У': '••-', 'Ф': '••-•',
-    'Х': '••••', 'Ц': '-•-•', 'Ч': '---•', 'Ш': '----', 'Ы': '-•--',
-    'Э': '••-••', 'Ю': '••--', 'Я': '•-•-',
-    'S': '•••', 'O': '---', '1': '•----', '2': '••---', '3': '•••--',
-  };
-
-  final _guides = [
-    {
-      'title': 'Правило трёх в выживании',
-      'content':
-          '• 3 минуты без воздуха\n• 3 часа без укрытия в суровый холод\n• 3 дня без воды\n• 3 недели без еды',
-    },
-    {
-      'title': 'Очистка воды в походе',
-      'content':
-          '1. Профильтруй воду через ткань, песок и древесный уголь от мути.\n2. Обязательно прокипяти воду минимум 5–10 минут.\n3. Дождевая вода и роса — самые чистые природные источники.',
-    },
-    {
-      'title': 'Ориентирование без компаса',
-      'content':
-          '• В полдень (12:00–13:00) тень от палки указывает строго на Север.\n• Направь часовую стрелку на солнце: биссектриса угла между ней и цифрой 1 покажет Юг.\n• Полярная звезда всегда находится строго на Севере.',
-    },
-    {
-      'title': 'Сигналы бедствия земля-воздух',
-      'content':
-          '• V — нужна помощь\n• X — нужна медицинская помощь\n• N — нет / отрицательно\n• Y — да / положительно\n• Три костра треугольником — международный сигнал бедствия.',
-    },
+  var _cards = [
+    {'name': 'Домофон Подъезд', 'type': 'EM-Marine 125kHz', 'uid': '04:A3:8F:12'},
+    {'name': 'Школьный пропуск', 'type': 'Mifare Classic 1K', 'uid': '7B:19:E0:4C'},
+    {'name': 'Карта Тройка / Транспорт', 'type': 'Mifare Plus', 'uid': '91:00:5D:FA'},
   ];
 
-  void _translateToMorse(String text) {
-    final upper = text.toUpperCase();
-    final buffer = StringBuffer();
-    for (int i = 0; i < upper.length; i++) {
-      final char = upper[i];
-      if (char == ' ') {
-        buffer.write(' / ');
-      } else if (_morseAlphabet.containsKey(char)) {
-        buffer.write('${_morseAlphabet[char]} ');
+  @override
+  void initState() {
+    super.initState();
+    _loadCards();
+  }
+
+  Future<void> _loadCards() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_cardsKey);
+    if (saved != null) {
+      final decoded = jsonDecode(saved) as List;
+      setState(() {
+        _cards = decoded
+            .map((e) => {
+                  'name': e['name'] as String,
+                  'type': e['type'] as String,
+                  'uid': e['uid'] as String,
+                })
+            .toList();
+      });
+    }
+  }
+
+  Future<void> _saveCards() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_cardsKey, jsonEncode(_cards));
+  }
+
+  void _generateRandomCard() {
+    HapticFeedback.mediumImpact();
+    final r = Random();
+    String hex() => r.nextInt(256).toRadixString(16).padLeft(2, '0').toUpperCase();
+    final newUid = '${hex()}:${hex()}:${hex()}:${hex()}';
+    setState(() {
+      _cards.insert(0, {
+        'name': 'Считанный ключ #${_cards.length + 1}',
+        'type': 'Mifare Ultralight',
+        'uid': newUid,
+      });
+    });
+    _saveCards();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          color: Colors.black,
+          child: const Text(
+            'NFC & RFID // ЭМУЛЯЦИЯ МЕТОК',
+            style: TextStyle(
+              color: Color(0xFFFF8C00),
+              fontWeight: FontWeight.bold,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ),
+        if (_emulatingUid != null)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            color: Colors.black87,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '📡 ЭМУЛЯЦИЯ UID: $_emulatingUid',
+                  style: const TextStyle(
+                    color: Colors.greenAccent,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => setState(() => _emulatingUid = null),
+                  child: const Icon(Icons.close, color: Colors.redAccent, size: 20),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.all(8),
+            itemCount: _cards.length,
+            itemBuilder: (context, index) {
+              final card = _cards[index];
+              final isEmulating = _emulatingUid == card['uid'];
+              return Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: isEmulating ? Colors.black : Colors.black.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.black, width: 1.5),
+                ),
+                child: ListTile(
+                  dense: true,
+                  title: Text(
+                    card['name'] as String,
+                    style: TextStyle(
+                      color: isEmulating ? const Color(0xFFFF8C00) : Colors.black,
+                      fontWeight: FontWeight.bold,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                  subtitle: Text(
+                    '${card['type']} | UID: ${card['uid']}',
+                    style: TextStyle(
+                      color: isEmulating ? Colors.white70 : Colors.black87,
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                    ),
+                  ),
+                  trailing: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: isEmulating ? Colors.red : Colors.black,
+                      foregroundColor: const Color(0xFFFF8C00),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    onPressed: () {
+                      HapticFeedback.heavyImpact();
+                      setState(() {
+                        _emulatingUid = isEmulating ? null : card['uid'];
+                      });
+                    },
+                    child: Text(isEmulating ? 'СТОП' : 'ЭМУЛ.'),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.black,
+                foregroundColor: const Color(0xFFFF8C00),
+              ),
+              onPressed: _generateRandomCard,
+              icon: const Icon(Icons.add_card),
+              label: const Text('СЧИТАТЬ / СОЗДАТЬ КЛЮЧ'),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ==========================================
+// 4. МОДУЛЬ INFRARED (УНИВЕРСАЛЬНЫЙ ПУЛЬТ)
+// ==========================================
+class InfraredModule extends StatefulWidget {
+  const InfraredModule({super.key});
+
+  @override
+  State<InfraredModule> createState() => _InfraredModuleState();
+}
+
+class _InfraredModuleState extends State<InfraredModule> {
+  String _lastCommand = 'Нажми любую кнопку пульта';
+
+  void _sendIr(String cmd, String hex) {
+    HapticFeedback.mediumImpact();
+    setState(() {
+      _lastCommand = 'ИК-сигнал: $cmd\nПротокол NEC | Код: $hex';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          color: Colors.black,
+          child: const Text(
+            'INFRARED // TV-B-GONE ПУЛЬТ',
+            style: TextStyle(
+              color: Color(0xFFFF8C00),
+              fontWeight: FontWeight.bold,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ),
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.all(10),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.black,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            _lastCommand,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Color(0xFFFF8C00),
+              fontFamily: 'monospace',
+              fontSize: 12,
+            ),
+          ),
+        ),
+        Expanded(
+          child: GridView.count(
+            crossAxisCount: 2,
+            padding: const EdgeInsets.all(10),
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            childAspectRatio: 2.2,
+            children: [
+              _IrButton(label: 'POWER OFF', icon: Icons.power_settings_new, onTap: () => _sendIr('Выключить ТВ', '0x20DF10EF')),
+              _IrButton(label: 'MUTE', icon: Icons.volume_off, onTap: () => _sendIr('Без звука', '0x20DF906F')),
+              _IrButton(label: 'VOL +', icon: Icons.volume_up, onTap: () => _sendIr('Громкость +', '0x20DF40BF')),
+              _IrButton(label: 'VOL -', icon: Icons.volume_down, onTap: () => _sendIr('Громкость -', '0x20DFC03F')),
+              _IrButton(label: 'CH +', icon: Icons.keyboard_arrow_up, onTap: () => _sendIr('Канал +', '0x20DF00FF')),
+              _IrButton(label: 'CH -', icon: Icons.keyboard_arrow_down, onTap: () => _sendIr('Канал -', '0x20DF807F')),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _IrButton extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  const _IrButton({required this.label, required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return ElevatedButton.icon(
+      style: ElevatedButton.styleFrom(
+        backgroundColor: Colors.black,
+        foregroundColor: const Color(0xFFFF8C00),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+      onPressed: onTap,
+      icon: Icon(icon),
+      label: Text(label, style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.bold)),
+    );
+  }
+}
+
+// ==========================================
+// 5. МОДУЛЬ GPIO / ВСПЫШКА И МАЯК
+// ==========================================
+class GpioTorchModule extends StatefulWidget {
+  const GpioTorchModule({super.key});
+
+  @override
+  State<GpioTorchModule> createState() => _GpioTorchModuleState();
+}
+
+class _GpioTorchModuleState extends State<GpioTorchModule> {
+  bool _pinHigh = false;
+  double _pwmDuty = 50;
+
+  Future<void> _togglePin() async {
+    HapticFeedback.heavyImpact();
+    final next = !_pinHigh;
+    try {
+      if (next) {
+        await TorchLight.enableTorch();
+      } else {
+        await TorchLight.disableTorch();
       }
-    }
+    } catch (_) {}
     setState(() {
-      _morseOutput = buffer.toString().trim();
+      _pinHigh = next;
     });
-  }
-
-  void _toggleStopwatch() {
-    if (_isTimerRunning) {
-      _stopwatchTimer?.cancel();
-      setState(() {
-        _isTimerRunning = false;
-      });
-    } else {
-      setState(() {
-        _isTimerRunning = true;
-      });
-      _stopwatchTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        setState(() {
-          _timerSeconds++;
-        });
-      });
-    }
-  }
-
-  void _resetStopwatch() {
-    _stopwatchTimer?.cancel();
-    setState(() {
-      _isTimerRunning = false;
-      _timerSeconds = 0;
-    });
-  }
-
-  String _formatTime(int totalSeconds) {
-    final m = (totalSeconds ~/ 60).toString().padLeft(2, '0');
-    final s = (totalSeconds % 60).toString().padLeft(2, '0');
-    return '$m:$s';
   }
 
   @override
   void dispose() {
-    _morseInputController.dispose();
-    _stopwatchTimer?.cancel();
+    TorchLight.disableTorch().catchError((_) {});
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Инструменты и Справочник')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  const Text(
-                    'Таймер (кипячение воды / пульс)',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _formatTime(_timerSeconds),
-                    style: const TextStyle(
-                      fontSize: 36,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      FilledButton.icon(
-                        onPressed: _toggleStopwatch,
-                        icon: Icon(
-                            _isTimerRunning ? Icons.pause : Icons.play_arrow),
-                        label: Text(_isTimerRunning ? 'Пауза' : 'Старт'),
-                      ),
-                      const SizedBox(width: 12),
-                      OutlinedButton.icon(
-                        onPressed: _resetStopwatch,
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Сброс'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Шифратор Азбуки Морзе',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _morseInputController,
-                    decoration: const InputDecoration(
-                      hintText: 'Введи слово (например: SOS или ПОМОЩЬ)',
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: _translateToMorse,
-                  ),
-                  if (_morseOutput.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    SelectableText(
-                      _morseOutput,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.amber,
-                      ),
-                    ),
-                  ],
-                ],
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(8),
+            color: Colors.black,
+            child: const Text(
+              'GPIO // УПРАВЛЕНИЕ ВЫХОДАМИ',
+              style: TextStyle(
+                color: Color(0xFFFF8C00),
+                fontWeight: FontWeight.bold,
+                fontFamily: 'monospace',
               ),
             ),
           ),
           const SizedBox(height: 16),
-          const Text(
-            'Памятка выживальщика',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          ..._guides.map(
-            (guide) => Card(
-              child: ExpansionTile(
-                title: Text(
-                  guide['title'] as String,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(guide['content'] as String),
-                    ),
-                  ),
-                ],
-              ),
+          Text(
+            'PIN A7 (LED Вспышка): ${_pinHigh ? "3.3V HIGH" : "0V LOW"}',
+            style: const TextStyle(
+              color: Colors.black,
+              fontWeight: FontWeight.w900,
+              fontFamily: 'monospace',
+              fontSize: 16,
             ),
+          ),
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _pinHigh ? Colors.red : Colors.black,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+            ),
+            onPressed: _togglePin,
+            icon: Icon(_pinHigh ? Icons.flash_on : Icons.flash_off),
+            label: Text(_pinHigh ? 'ВЫКЛЮЧИТЬ PIN A7' : 'ВКЛЮЧИТЬ PIN A7'),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            'ШИМ-генератор (PWM): ${_pwmDuty.round()}%',
+            style: const TextStyle(
+              color: Colors.black,
+              fontWeight: FontWeight.bold,
+              fontFamily: 'monospace',
+            ),
+          ),
+          Slider(
+            value: _pwmDuty,
+            min: 0,
+            max: 100,
+            activeColor: Colors.black,
+            inactiveColor: Colors.black26,
+            onChanged: (v) {
+              setState(() {
+                _pwmDuty = v;
+              });
+            },
           ),
         ],
       ),
